@@ -465,6 +465,10 @@ await expect(screen.getByTestId('plain')).toHaveText('nothing yet');`, 300);
       const page = await runCode("return await browser.evaluate(() => Array.from(document.querySelectorAll('input')).map((input) => input.value));");
       expect(page.isError, page.text).toBe(false);
       expect(page.text).toMatch(/^Returned: \[.*"<secret:apiKey>".*\]\n/);
+      // Past the walker's depth the value is replaced, not handed back as it stands.
+      const deep = await runCode("let value = secrets.get('apiKey'); for (let depth = 0; depth < 60; depth += 1) value = { nested: value }; return value;");
+      expect(deep.text).not.toContain(API_KEY);
+      expect(deep.text).toContain('[too deep to redact]');
     });
 
     it('compares and finds by the real text, as a test does, so a line that passes here passes there', async () => {

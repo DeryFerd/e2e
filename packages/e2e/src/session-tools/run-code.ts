@@ -378,6 +378,11 @@ function describe(cause: unknown, names: readonly string[]): NonNullable<Ended['
   return { code: undefined, message: `${cause.name}: ${cause.message}${where}${has}` };
 }
 
+/** How deep the result walker descends before it stops walking a value. */
+const MAX_REDACTION_DEPTH = 50;
+/** What a value past that depth becomes, so it can never carry a string the ledger did not see. */
+const TOO_DEEP_TO_REDACT = '[too deep to redact]';
+
 /** A value with every string in it through the ledger, before it is written as JSON, where an escaped value would pass unseen. */
 function redacted(value: unknown, redact: (text: string) => string, textOf: (value: unknown) => string | undefined = () => undefined, depth = 0): unknown {
   if (typeof value === 'string') return redact(value);
@@ -387,7 +392,10 @@ function redacted(value: unknown, redact: (text: string) => string, textOf: (val
   // A locator or a fixture the code holds reads as the test line that names it, not as the real object's insides.
   const text = textOf(value);
   if (text !== undefined) return redact(text);
-  if (typeof value !== 'object' || value === null || depth > 50) return value;
+  if (typeof value !== 'object' || value === null) return value;
+  // Past this depth the walk stops, so the value is replaced rather than
+  // returned: an unwalked object still carries whatever strings it holds.
+  if (depth > MAX_REDACTION_DEPTH) return TOO_DEEP_TO_REDACT;
   if (Array.isArray(value)) return value.map((item) => redacted(item, redact, textOf, depth + 1));
   const prototype: unknown = Reflect.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return value;
