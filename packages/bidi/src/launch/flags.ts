@@ -60,8 +60,6 @@ const CHROMIUM_ARGS = [
   ].join(',')}`,
   '--enable-features=CDPScreenshotNewSurface',
   '--enable-unsafe-swiftshader',
-  // As @e2e-dev/web defaults it: the sandbox stays on, except on Linux, where containers and CI runners often cannot start it.
-  ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
 ];
 
 /** The Firefox preferences an automated profile takes, beside the Remote Agent's recommended set, which it applies on start. */
@@ -169,10 +167,15 @@ const FIREFOX_PREFS: Readonly<Record<string, string | number | boolean>> = {
   'browser.sessionhistory.max_total_viewers': 0,
 };
 
-/** The arguments Chromium launches with on `profile`: the switches above, and its DevTools endpoint on a free port. */
-export function chromiumArgs(profile: string, headed: boolean, extra: readonly string[]): string[] {
+/**
+ * The arguments Chromium launches with on `profile`: the switches above, the
+ * sandbox flag only where the sandbox is off, and its DevTools endpoint on a
+ * free port.
+ */
+export function chromiumArgs(profile: string, headed: boolean, extra: readonly string[], sandbox: boolean): string[] {
   return [
     ...CHROMIUM_ARGS,
+    ...(sandbox ? [] : ['--no-sandbox']),
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     ...(headed ? [] : ['--headless', '--hide-scrollbars', '--mute-audio', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']),

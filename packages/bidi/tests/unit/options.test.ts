@@ -3,14 +3,15 @@ import { resolveOptions, type BidiOptions } from '../../src/options.ts';
 
 describe('resolveOptions', () => {
   it('applies the defaults', () => {
-    expect(resolveOptions({})).toEqual({ browser: 'chromium', args: [], viewport: { width: 1280, height: 720 }, testIdAttribute: 'data-testid', settleMs: 100 });
+    expect(resolveOptions({})).toEqual({ browser: 'chromium', args: [], chromiumSandbox: process.platform !== 'linux', viewport: { width: 1280, height: 720 }, testIdAttribute: 'data-testid', settleMs: 100 });
   });
 
   it('keeps given values, and reads settle: false as no wait', () => {
-    expect(resolveOptions({ browser: 'firefox', executablePath: '/opt/firefox', args: ['--lang=pl'], viewport: { width: 800, height: 600 }, settle: false, testIdAttribute: 'data-test' })).toEqual({
+    expect(resolveOptions({ browser: 'firefox', executablePath: '/opt/firefox', args: ['--lang=pl'], chromiumSandbox: false, viewport: { width: 800, height: 600 }, settle: false, testIdAttribute: 'data-test' })).toEqual({
       browser: 'firefox',
       executablePath: '/opt/firefox',
       args: ['--lang=pl'],
+      chromiumSandbox: false,
       viewport: { width: 800, height: 600 },
       testIdAttribute: 'data-test',
       settleMs: 0,
@@ -18,10 +19,10 @@ describe('resolveOptions', () => {
   });
 
   it('accepts undefined for every option, as read from the environment', () => {
-    expect(resolveOptions({ browser: undefined, executablePath: undefined, args: undefined, viewport: undefined, testIdAttribute: undefined, settle: undefined })).toEqual(resolveOptions({}));
+    expect(resolveOptions({ browser: undefined, executablePath: undefined, args: undefined, chromiumSandbox: undefined, viewport: undefined, testIdAttribute: undefined, settle: undefined })).toEqual(resolveOptions({}));
   });
 
-  it.each(['browser', 'executablePath', 'args', 'viewport', 'testIdAttribute', 'settle'])('refuses %s: null rather than taking the default', (key) => {
+  it.each(['browser', 'executablePath', 'args', 'chromiumSandbox', 'viewport', 'testIdAttribute', 'settle'])('refuses %s: null rather than taking the default', (key) => {
     expect(() => resolveOptions({ [key]: null } as unknown as BidiOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 

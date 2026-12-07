@@ -161,6 +161,7 @@ export class BidiSurface {
         executable,
         headed: info.headed,
         args: this.options.args,
+        chromiumSandbox: this.options.chromiumSandbox,
         env: info.env,
         timeoutMs: LAUNCH_TIMEOUT_MS,
         signal,

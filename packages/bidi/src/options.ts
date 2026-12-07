@@ -27,6 +27,13 @@ export interface BidiOptions {
   readonly executablePath?: string | undefined;
   /** Extra command-line arguments for the browser. */
   readonly args?: readonly string[] | undefined;
+  /**
+   * Whether Chromium runs with its sandbox. Default: on, except on Linux,
+   * where root and most containers cannot start it. The sandbox is a
+   * containment layer for the page the agent reaches, so this is the way to
+   * turn it on there, as `web({ chromiumSandbox })` is for the web engine.
+   */
+  readonly chromiumSandbox?: boolean | undefined;
   /** The viewport of every attempt's tabs, in CSS pixels. Default 1280 by 720. */
   readonly viewport?: ViewportSize | undefined;
   /** The attribute `getByTestId` reads. Default `data-testid`. */
@@ -43,6 +50,7 @@ const OPTION_KEYS = Object.keys({
   browser: true,
   executablePath: true,
   args: true,
+  chromiumSandbox: true,
   viewport: true,
   testIdAttribute: true,
   settle: true,
@@ -53,6 +61,7 @@ export interface ResolvedBidiOptions {
   readonly browser: BrowserName;
   readonly executablePath?: string;
   readonly args: readonly string[];
+  readonly chromiumSandbox: boolean;
   readonly viewport: ViewportSize;
   readonly testIdAttribute: string;
   readonly settleMs: number;
@@ -60,6 +69,15 @@ export interface ResolvedBidiOptions {
 
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1280, height: 720 };
 const DEFAULT_SETTLE_MS = 100;
+
+/**
+ * Chromium's sandbox is on where it starts out of the box. On Linux it needs
+ * unprivileged user namespaces, which root, most containers, and Ubuntu
+ * 23.10+ refuse, so there it is opted out by default and can be turned on.
+ */
+function defaultChromiumSandbox(platform: NodeJS.Platform = process.platform): boolean {
+  return platform !== 'linux';
+}
 
 /**
  * Why the engine refuses an argument it owns, or undefined: the profile every
@@ -100,6 +118,8 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ args }) takes an array of strings');
   const owned = args.map(ownedArgument).find((reason) => reason !== undefined);
   if (owned !== undefined) throw new ConfigurationError('INVALID_CONFIG', `bidi({ args }) ${owned}`);
+  const chromiumSandbox = options.chromiumSandbox === undefined ? defaultChromiumSandbox() : options.chromiumSandbox;
+  if (typeof chromiumSandbox !== 'boolean') throw new ConfigurationError('INVALID_CONFIG', 'bidi({ chromiumSandbox }) takes a boolean');
   const viewport = options.viewport === undefined ? DEFAULT_VIEWPORT : options.viewport;
   if (!isSize(viewport)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ viewport }) takes { width, height }, whole CSS pixels above 0');
   const testIdAttribute = options.testIdAttribute === undefined ? 'data-testid' : options.testIdAttribute;
@@ -110,6 +130,7 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     browser,
     ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
     args: [...args],
+    chromiumSandbox,
     viewport: { width: viewport.width, height: viewport.height },
     testIdAttribute,
     settleMs: settle === false ? 0 : settle,
