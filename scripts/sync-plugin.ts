@@ -8,8 +8,10 @@
  * here. `version-packages` runs it after `changeset version`. Use --check in
  * CI to report missing, stale, or removed generated files.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createProcessor } from '@mdx-js/mdx';
+import remarkGfm from 'remark-gfm';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import codexManifest from '../plugins/e2e/.codex-plugin/plugin.json' with { type: 'json' };
 import runner from '../packages/e2e/package.json' with { type: 'json' };
@@ -69,6 +71,84 @@ const skills = readdirSync(join(root, 'skills'), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(join(root, 'skills', entry.name, 'SKILL.md')))
   .map((entry) => entry.name);
 
+/**
+ * The Markdown parser the docs check already uses, in CommonMark mode so a
+ * literal `<path>` in prose stays text rather than opening a JSX element.
+ */
+const MARKDOWN = createProcessor({ format: 'md', remarkPlugins: [remarkGfm] });
+
+/** Every destination a Markdown document names: a link, an image, or a reference definition. */
+function destinationsIn(markdown: string): string[] {
+  const found: string[] = [];
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return;
+    const typed = node as { type?: unknown; url?: unknown; children?: unknown[] };
+    if ((typed.type === 'link' || typed.type === 'image' || typed.type === 'definition') && typeof typed.url === 'string') {
+      found.push(typed.url);
+    }
+    for (const child of typed.children ?? []) walk(child);
+  };
+  walk(MARKDOWN.parse(markdown));
+  return found;
+}
+
+/** A destination with its percent-encoding resolved, so `my%20notes.md` names the file with a space in it. */
+function decoded(destination: string): string {
+  try {
+    return decodeURIComponent(destination);
+  } catch {
+    return destination;
+  }
+}
+
+/** A destination nothing in the checkout answers: a URL with a scheme, or a protocol-relative one. */
+function isExternal(destination: string): boolean {
+  return destination === '' || destination.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(destination);
+}
+
+/** Whether the path from `directory` to `inside` passes through a symbolic link the copy would leave behind. */
+function crossesSymlink(directory: string, inside: string): boolean {
+  let current = directory;
+  for (const part of inside.split(sep)) {
+    if (part === '' || part === '.') continue;
+    current = join(current, part);
+    if (lstatSync(current).isSymbolicLink()) return true;
+  }
+  return false;
+}
+
+/**
+ * The relative links in one skill's Markdown that break the rule its copy has
+ * to keep: a skill links no file outside its own directory, because ClawHub
+ * publishes a skill from `skills/<skill>/` and the plugin installs it the same
+ * way (AGENTS.md). A link that climbs out of the directory, or names nothing
+ * in it, is broken in both places, so it is checked where the skill is written
+ * rather than after the copy, where a file left on disk could answer it.
+ */
+function linksLeavingSkill(directory: string): string[] {
+  const broken: string[] = [];
+  const shown = (path: string) => relative(root, path).replaceAll('\\', '/');
+  const inspect = (path: string, raw: string): void => {
+    // Classify before decoding, so percent-encoding cannot make a path look external.
+    if (isExternal(raw)) return;
+    const destination = decoded(raw.split('#')[0] ?? '');
+    if (destination === '') return;
+    const resolved = resolve(dirname(path), destination);
+    const inside = relative(directory, resolved);
+    if (isAbsolute(inside) || inside === '..' || inside.startsWith(`..${sep}`)) {
+      broken.push(`${shown(path)}: ${raw} leaves ${shown(directory)}, and a skill links no file outside its own directory`);
+    } else if (!existsSync(resolved) || crossesSymlink(directory, inside)) {
+      // The copy takes regular files and directories, never a symbolic link, so a link through one is dead in the plugin.
+      broken.push(`${shown(path)}: ${raw} names no file ${shown(directory)} carries`);
+    }
+  };
+  for (const path of files(directory)) {
+    if (!path.endsWith('.md')) continue;
+    for (const destination of destinationsIn(readFileSync(path, 'utf8'))) inspect(path, destination);
+  }
+  return broken;
+}
+
 for (const skill of skills) {
   const source = join(root, 'skills', skill);
   for (const path of files(source)) {
@@ -87,6 +167,7 @@ for (const skill of skills) {
   if (!existsSync(yaml)) {
     problems.push(`plugins/e2e/skills/${skill}/${OPENAI_YAML} is missing; write one by hand`);
   }
+  for (const problem of linksLeavingSkill(source)) problems.push(problem);
 }
 
 /** Serialize a manifest the way the committed files are formatted. */
