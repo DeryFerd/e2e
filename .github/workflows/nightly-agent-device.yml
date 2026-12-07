@@ -13,8 +13,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
-  pull-requests: write
 
 concurrency:
   group: nightly-agent-device
@@ -50,6 +48,10 @@ jobs:
 
   spec:
     needs: resolve
+    # Each call gets what the workflow it calls declares: a called workflow
+    # cannot ask for more than its caller grants.
+    permissions:
+      contents: read
     uses: ./.github/workflows/spec.yml
     with:
       agent-device-version: ${{ needs.resolve.outputs.version }}
@@ -57,6 +59,9 @@ jobs:
 
   benchmark:
     needs: resolve
+    permissions:
+      contents: read
+      pull-requests: write
     uses: ./.github/workflows/benchmark.yml
     with:
       agent-device-version: ${{ needs.resolve.outputs.version }}
@@ -64,6 +69,11 @@ jobs:
 
   mobile:
     needs: resolve
+    permissions:
+      contents: read
+      pull-requests: write
+      # The Expo app action deletes a cached build its repack step proved broken.
+      actions: write
     uses: ./.github/workflows/mobile.yml
     with:
       agent-device-version: ${{ needs.resolve.outputs.version }}
@@ -71,6 +81,10 @@ jobs:
 
   examples:
     needs: resolve
+    permissions:
+      contents: read
+      # Its summary job links each line to its job log.
+      actions: read
     uses: ./.github/workflows/examples.yml
     with:
       agent-device-version: ${{ needs.resolve.outputs.version }}
@@ -78,6 +92,8 @@ jobs:
 
   agent:
     needs: resolve
+    permissions:
+      contents: read
     uses: ./.github/workflows/agent.yml
     with:
       agent-device-version: ${{ needs.resolve.outputs.version }}
@@ -86,6 +102,10 @@ jobs:
   summary:
     if: ${{ always() }}
     needs: [resolve, spec, benchmark, mobile, examples, agent]
+    permissions:
+      contents: read
+      # Reads this run's jobs for the step summary; it never writes one.
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
