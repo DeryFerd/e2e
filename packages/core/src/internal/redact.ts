@@ -13,9 +13,11 @@ interface Compiled {
   readonly redactCut: (text: string) => string;
   readonly redactFragments: (text: string) => string;
   readonly pattern: RegExp | undefined;
+  readonly crossing: (() => RegExp | undefined) | undefined;
   readonly knownMarkers: RegExp | undefined;
   readonly markers: readonly string[];
   readonly maxFormLength: number;
+  readonly maxCrossLength: number;
   readonly maxMarkerLength: number;
   readonly spansLines: boolean;
   readonly continuesStrings: boolean;
@@ -34,9 +36,11 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
       redactCut: (text) => text,
       redactFragments: (text) => text,
       pattern: undefined,
+      crossing: undefined,
       knownMarkers: undefined,
       markers: [],
       maxFormLength: 0,
+      maxCrossLength: 0,
       maxMarkerLength: 0,
       spansLines: false,
       continuesStrings: false,
@@ -44,9 +48,29 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
     };
   }
   const markers = entries.map(([name]) => `${MARKER_OPEN}${name}>`);
-  const known = markerPattern(entries.map(([name]) => name));
+  const knownSource = markerPatternSource(entries.map(([name]) => name));
+  const known = new RegExp(`(${knownSource})`);
   const patterns = entries.map(([, value]) => valuePattern(value));
   const pattern = valuesPattern(patterns.map(({ source }) => `(${source})`).join('|'));
+  const gap = `(?:${knownSource})?`;
+  let crossing: RegExp | undefined;
+  let crossingRefused = false;
+  const crossingPattern = (): RegExp | undefined => {
+    if (crossing === undefined && !crossingRefused) {
+      try {
+        crossing = valuesPattern(entries.map(([, value]) => `(${valuePattern(value, gap).source})`).join('|'));
+      } catch {
+        crossingRefused = true;
+      }
+    }
+    return crossing;
+  };
+  const markerOf = (match: RegExpExecArray): string | undefined => {
+    for (let index = 0; index < markers.length; index += 1) {
+      if (match[index + 1] !== undefined) return markers[index];
+    }
+    return undefined;
+  };
   const rewrite = (text: string): string =>
     text.replace(pattern, (_occurrence: string, ...groups: unknown[]) => {
       for (let index = 0; index < markers.length; index += 1) {
@@ -54,10 +78,34 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
       }
       return '';
     });
-  const redact = (text: string): string =>
-    text.includes(MARKER_OPEN)
-      ? text.split(known).map((piece, index) => (index % 2 === 1 ? piece : rewrite(piece))).join('')
-      : rewrite(text);
+  const redact = (text: string): string => {
+    if (!text.includes(MARKER_OPEN)) return rewrite(text);
+    const spans: number[] = [];
+    const scan = new RegExp(known.source, 'g');
+    for (let marker = scan.exec(text); marker !== null; marker = scan.exec(text)) {
+      spans.push(marker.index, marker.index + marker[0].length);
+    }
+    if (spans.length === 0) return rewrite(text);
+    const cross = crossingPattern();
+    if (cross === undefined) {
+      return text.split(known).map((piece, index) => (index % 2 === 1 ? piece : rewrite(piece))).join('');
+    }
+    cross.lastIndex = 0;
+    let out = '';
+    let kept = 0;
+    for (let match = cross.exec(text); match !== null; match = cross.exec(text)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const marker = markerOf(match);
+      if (marker === undefined || partiallyOverlaps(spans, start, end)) {
+        cross.lastIndex = start + 1;
+        continue;
+      }
+      out += `${text.slice(kept, start)}${marker}`;
+      kept = end;
+    }
+    return out + text.slice(kept);
+  };
   const valueKeys = entries.map(([, value]) => readingKey(value).key);
   const leadingForms = entries.map(([, value], index) => {
     const key = valueKeys[index] ?? '';
@@ -98,15 +146,18 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
       .join('');
   const shortest = Math.min(FRAGMENT_LENGTH, ...entries.map(([, value]) => [...value.replace(/\s/g, '')].length));
   const redactFragments = (text: string): string => rewriteEncoded(redactPlainFragments(text), redactPlainFragments, known, shortest);
+  const maxMarkerLength = Math.max(...markers.map((marker) => marker.length));
   return {
     redact,
     redactCut,
     redactFragments,
     pattern,
+    crossing: crossingPattern,
     knownMarkers: new RegExp(known.source, 'g'),
     markers,
     maxFormLength: Math.max(...patterns.map(({ maxLength }) => maxLength)),
-    maxMarkerLength: Math.max(...markers.map((marker) => marker.length)),
+    maxCrossLength: Math.max(...entries.map(([, value], index) => (patterns[index]?.maxLength ?? 0) + Math.max(0, [...value].length - 1) * maxMarkerLength)),
+    maxMarkerLength,
     spansLines: entries.some(([, value]) => value.includes('\n') || /\s/.test(value.trim())),
     continuesStrings,
     namesSpanLines: entries.some(([name]) => name.includes('\n')),
@@ -125,9 +176,9 @@ function valuesPattern(source: string): RegExp {
   }
 }
 
-function markerPattern(names: readonly string[]): RegExp {
+function markerPatternSource(names: readonly string[]): string {
   const alternatives = [...new Set(names)].map(literal).join('|');
-  return new RegExp(`(<secret:(?:${alternatives})>)`);
+  return `<secret:(?:${alternatives})>`;
 }
 
 interface Pattern {
@@ -135,17 +186,23 @@ interface Pattern {
   readonly maxLength: number;
 }
 
-function valuePattern(value: string): Pattern {
+function valuePattern(value: string, gap?: string): Pattern {
   const trimmable = secretLength(value.trim()) >= MIN_SECRET_LENGTH;
   const pieces = value.split(/(\s+)/);
-  return concat(
-    pieces.map((piece, index) => {
-      const run = index % 2 === 1;
-      if (run && pieces[index - 1] !== '' && pieces[index + 1] !== '') return whitespaceRun(piece);
-      const written = concat([...piece].map(character));
-      return run && trimmable ? { source: `(?:${written.source})?`, maxLength: written.maxLength } : written;
-    }),
-  );
+  const parts = pieces.map((piece, index) => {
+    const run = index % 2 === 1;
+    if (run && pieces[index - 1] !== '' && pieces[index + 1] !== '') return whitespaceRun(piece);
+    const written = gap === undefined ? concat([...piece].map(character)) : interleave([...piece].map(character), gap);
+    return run && trimmable ? { source: `(?:${written.source})?`, maxLength: written.maxLength } : written;
+  });
+  return gap === undefined ? concat(parts) : interleave(parts, gap);
+}
+
+function interleave(parts: readonly Pattern[], gap: string): Pattern {
+  return {
+    source: parts.map(({ source }) => source).join(gap),
+    maxLength: parts.reduce((sum, { maxLength }) => sum + maxLength, 0),
+  };
 }
 
 function whitespaceRun(run: string): Pattern {
@@ -533,6 +590,17 @@ function insideSpan(spans: readonly number[], at: number): boolean {
   return false;
 }
 
+function partiallyOverlaps(spans: readonly number[], start: number, end: number): boolean {
+  for (let index = 0; index < spans.length; index += 2) {
+    const spanStart = spans[index]!;
+    const spanEnd = spans[index + 1]!;
+    if (spanEnd <= start || spanStart >= end) continue;
+    if (start <= spanStart && spanEnd <= end) continue;
+    return true;
+  }
+  return false;
+}
+
 function startsKnownMarker(head: string, markers: readonly string[]): boolean {
   for (const marker of markers) {
     if (marker.length > head.length && marker.startsWith(head)) return true;
@@ -699,45 +767,73 @@ export class SecretLedger {
    * 1. The last `maxFormLength - 1` characters, or only the unfinished last
    *    line when no value spans lines. A known name holding a line break
    *    keeps the line only while no `<` close enough before it could open a
-   *    marker that runs across it.
+   *    marker that runs across it. While a known name or the start of one is
+   *    on the line, `maxCrossLength - 1` characters: an occurrence `redact`
+   *    finds across a marker can be longer than the value itself.
    * 2. The complete known markers from there on, as `redact` picks them: one
    *    the cut falls inside moves the cut to its start.
    * 3. A marker the text ends partway through moves the cut to its `<`, so a
    *    marker split across pieces is never rewritten inside (see
    *    `unfinishedMarkerBefore`).
    * 4. The one occurrence of a value `redact` would rewrite across the cut
-   *    moves it to the occurrence's start. Like `redact`, the search reads
-   *    only the piece between the markers around the cut, so a match that
-   *    runs out of a marker (a value starting with `>`) is never one.
+   *    moves it to the occurrence's start, including one that holds a known
+   *    marker between its characters. A match that only partly overlaps a
+   *    marker (a value starting with `>`) is never one.
    *
    * The marker moves come first: the other way round the cut could land
    * inside an occurrence holding a `<`. Occurrences never overlap, so each
-   * move is one, and what is held stays under twice `maxFormLength` plus a
-   * marker, and with a value that holds a line feed, the indentation of a
-   * continued string past what `heldFrom` counts of it. No occurrence holds a line break unless a value spans lines, so
-   * none runs across a cut that follows one: a stream of finished lines is
-   * searched once, by `redact`.
+   * move is one, and what is held stays under twice the held length, and with
+   * a value that holds a line feed, the indentation of a continued string
+   * past what `heldFrom` counts of it. No occurrence holds a line break
+   * unless a value spans lines, so none runs across a cut that follows one:
+   * a stream of finished lines is searched once, by `redact`.
    */
   holdFrom(text: string): number {
-    const { pattern, knownMarkers, markers, spansLines, continuesStrings, namesSpanLines, maxFormLength, maxMarkerLength } = this.compile();
+    const { pattern, crossing, knownMarkers, markers, spansLines, continuesStrings, namesSpanLines, maxFormLength, maxCrossLength, maxMarkerLength } = this.compile();
     if (pattern === undefined || knownMarkers === undefined) return text.length;
     let lineStart = spansLines ? 0 : text.lastIndexOf('\n') + 1;
     const openBeforeLine = namesSpanLines && lineStart > 0 ? text.lastIndexOf('<', lineStart - 1) : -1;
     if (openBeforeLine !== -1 && lineStart - openBeforeLine < maxMarkerLength) lineStart = 0;
-    let cut = Math.max(lineStart, continuesStrings ? heldFrom(text, maxFormLength - 1) : text.length - (maxFormLength - 1));
-    let spans: readonly number[] = NO_SPANS;
+    const found: number[] = [];
     if (text.includes(MARKER_OPEN, lineStart)) {
-      const found: number[] = [];
-      spans = found;
       knownMarkers.lastIndex = lineStart;
       for (let marker = knownMarkers.exec(text); marker !== null; marker = knownMarkers.exec(text)) {
-        const end = marker.index + marker[0].length;
-        if (marker.index < cut && cut < end) cut = marker.index;
-        found.push(marker.index, end);
+        found.push(marker.index, marker.index + marker[0].length);
       }
+    }
+    const spans: readonly number[] = found.length === 0 ? NO_SPANS : found;
+    const cross = crossing?.();
+    let markerish = spans.length > 0;
+    if (!markerish) {
+      for (let open = text.indexOf(MARKER_OPEN, lineStart); open !== -1; open = text.indexOf(MARKER_OPEN, open + 1)) {
+        if (startsKnownMarker(text.slice(open), markers)) {
+          markerish = true;
+          break;
+        }
+      }
+    }
+    const hold = cross !== undefined && markerish ? maxCrossLength - 1 : maxFormLength - 1;
+    let cut = Math.max(lineStart, continuesStrings ? heldFrom(text, hold) : text.length - hold);
+    for (let index = 0; index < spans.length; index += 2) {
+      if (spans[index]! < cut && cut < spans[index + 1]!) cut = spans[index]!;
     }
     cut = unfinishedMarkerBefore(text, cut, lineStart, spans, markers, maxMarkerLength);
     if (cut === 0 || cut === text.length || cut === lineStart) return cut;
+    if (spans.length > 0 && cross !== undefined) {
+      cross.lastIndex = lineStart;
+      for (let match = cross.exec(text); match !== null; match = cross.exec(text)) {
+        const start = match.index;
+        if (start >= cut) break;
+        const end = start + match[0].length;
+        if (end <= cut) continue;
+        if (partiallyOverlaps(spans, start, end)) {
+          cross.lastIndex = start + 1;
+          continue;
+        }
+        return start;
+      }
+      return cut;
+    }
     let from = lineStart;
     let to = text.length;
     for (let index = 0; index < spans.length; index += 2) {

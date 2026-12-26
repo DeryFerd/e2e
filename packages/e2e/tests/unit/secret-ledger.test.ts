@@ -290,6 +290,19 @@ describe('markers', () => {
     expect(ledger.redact('<secret:sk-1234> <secret:other>')).toBe('<secret:<secret:apiKey>> <secret:other>');
   });
 
+  it('redacts a value a known marker splits inside untrusted text', () => {
+    const ledger = new SecretLedger([['apiKey', 'sk-live-1234']]);
+    expect(ledger.redact('key sk-<secret:apiKey>live-1234 set')).toBe('key <secret:apiKey> set');
+    expect(ledger.redact('sk-<secret:apiKey>live-1234')).toBe('<secret:apiKey>');
+  });
+
+  it('keeps a marker whole and still redacts a split value around it', () => {
+    const ledger = new SecretLedger([['apiKey', 'sk-live-1234']]);
+    const once = ledger.redact('keep <secret:apiKey> then sk-<secret:apiKey>live-1234');
+    expect(once).toBe('keep <secret:apiKey> then <secret:apiKey>');
+    expect(ledger.redact(once)).toBe(once);
+  });
+
   it('keeps the MCP call boundary from rewriting what observe already redacted', () => {
     const ledger = new SecretLedger([['apiKey', 'api']]);
     const observed = textResult('#n3 textbox "Token" value="<secret:apiKey>"');
