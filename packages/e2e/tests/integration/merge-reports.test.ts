@@ -645,3 +645,23 @@ it('warns when a shard used different engine metadata', () => {
   expect(merged.status, merged.stderr).toBe(0);
   expect(merged.stderr).toContain('shard 2 has different engine metadata for target "fake"');
 }, 60_000);
+
+it('strips terminal escapes from shard-controlled names it warns about', () => {
+  const fixture = projectWithShards();
+  const id = `fake\u001b]52;c;cHduZWQ=\u0007`;
+  for (const name of ['shard-1', 'shard-2']) {
+    const run = report(fixture, name);
+    const target = run.targets[0]!;
+    target.id = id;
+    if (name === 'shard-2') target.engine.version = `${target.engine.version}-other`;
+    const document = { schemaVersion: 'report-1', run };
+    assertValidReport(document);
+    writeFileSync(path.join(fixture.dir, name, 'report.json'), JSON.stringify(document));
+  }
+
+  const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged']);
+  expect(merged.status, merged.stderr).toBe(0);
+  expect(merged.stderr).toContain('shard 2 has different engine metadata for target');
+  expect(merged.stderr).not.toContain('\u001b');
+  expect(merged.stderr).not.toContain('\u0007');
+}, 60_000);

@@ -9,6 +9,7 @@ import { discoverConfig, loadConfigModule } from '../config/load.ts';
 import { detectCi, redactCi } from '../internal/ci.ts';
 import { resolveReporters } from '../config/resolve-run.ts';
 import { builtinId } from '../report/builtin-id.ts';
+import { bounded } from '../report/format.ts';
 import type { Report1Document } from '../report/build.ts';
 import { copyMergedArtifacts } from '../report/merge-artifacts.ts';
 import { readShard, type ShardInput } from '../report/merge-input.ts';
@@ -106,7 +107,7 @@ export async function mergeReports(directories: readonly string[], options: Merg
     }
     registerProviderKeys(process.env);
     const { report, warnings } = mergeShardReports(inputs, redactCi(await detectCi(process.env), processSecrets.redactFragments));
-    for (const warning of warnings) process.stderr.write(`e2e: warning: ${warning}\n`);
+    for (const warning of warnings) process.stderr.write(`e2e: warning: ${bounded(warning)}\n`);
 
     const traces = await publishMerged(report, inputs, output, projectRoot);
     const layout = outputLayout(output);
@@ -130,7 +131,7 @@ export async function mergeReports(directories: readonly string[], options: Merg
     process.stderr.write(`Merged ${inputs.length} shard reports: ${status} (${summary.selected} selected, ${summary.failed} failed)\n`);
     return exitCode;
   } catch (cause) {
-    process.stderr.write(`e2e merge-reports: ${redactError(errorMessage(cause))}\n`);
+    process.stderr.write(`e2e merge-reports: ${bounded(redactError(errorMessage(cause)))}\n`);
     return 2;
   } finally {
     terminal.end();
