@@ -144,6 +144,12 @@ describe('extractFolder', () => {
     await expect(extractFolder(chunks(archive), 'examples/with-x/', dir, () => {})).rejects.toThrow('unsafe path');
     expect(existsSync(path.join(dir, '..', 'escape.txt'))).toBe(false);
   });
+
+  it('refuses a path that climbs out through a backslash, which Windows reads as a separator', async () => {
+    const archive = tar([{ name: 'e2e-main/examples/with-x/..\\..\\escape.txt', content: 'no' }]);
+    await expect(extractFolder(chunks(archive), 'examples/with-x/', dir, () => {})).rejects.toThrow('unsafe path');
+    expect(existsSync(path.join(dir, '..', 'escape.txt'))).toBe(false);
+  });
 });
 
 describe('e2e init --example', () => {

@@ -177,8 +177,8 @@ export async function extractFolder(
     inside = true;
     const inner = relative.slice(folder.length).replace(/\/+$/u, '');
     if (inner === '') continue;
-    const segments = inner.split('/');
-    if (segments.some((segment) => segment === '' || segment === '.' || segment === '..') || path.isAbsolute(inner)) {
+    const segments = inner.split(/[\\/]/u);
+    if (segments.some((segment) => segment === '' || segment === '.' || segment === '..') || path.win32.isAbsolute(inner)) {
       throw new ExampleDownloadError(`the archive holds an unsafe path: ${entry.path}`);
     }
     onTopLevel(segments[0]!);
