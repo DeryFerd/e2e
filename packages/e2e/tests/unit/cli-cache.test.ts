@@ -98,6 +98,19 @@ describe('e2e cache ls', () => {
     expect(lines[2]).toMatch(/^tests\/signup\.e2e\.ts::signs up +web +<1m +3 +signup-signs-up\.a{16}\.replay\.yaml$/);
   });
 
+  it('strips terminal controls from the provenance it prints', async () => {
+    await seed([{
+      keyHash: 'a'.repeat(64),
+      trace: trace({ testId: 'tests/escape.e2e.ts::x\u001b[31m', targetId: 'web\u001b[31mX', instructionDigest: 'd'.repeat(64) }, 1),
+    }]);
+    await invoke('cache', 'ls');
+    const raw = stdoutSpy.mock.calls.map((call: readonly unknown[]) => String(call[0])).join('');
+    expect(process.exitCode).toBe(0);
+    expect(raw).not.toContain('\u001b');
+    expect(raw).toContain('tests/escape.e2e.ts::x [31m');
+    expect(raw).toContain('webX');
+  });
+
   it('marks a recording the action cap cut short', async () => {
     await seed([{ keyHash: 'b'.repeat(64), trace: { ...trace(undefined, 2), truncated: true } }]);
     await invoke('cache', 'ls');

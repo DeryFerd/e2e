@@ -4,7 +4,7 @@ import picocolors from 'picocolors';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
-import { visibleWidth } from '../report/format.ts';
+import { bounded, visibleWidth } from '../report/format.ts';
 import type { CacheCommand } from './cache-command.ts';
 import { formatBytes } from './format-bytes.ts';
 
@@ -157,11 +157,11 @@ function list(contents: CacheContents): number {
         left.createdAt.localeCompare(right.createdAt),
     )
     .map((entry) => [
-      entry.testId ?? '-',
-      entry.targetId ?? '-',
+      bounded(entry.testId ?? '-'),
+      bounded(entry.targetId ?? '-'),
       formatAge(entry.createdAt, now),
       `${entry.actions}${entry.truncated ? ' (truncated)' : ''}`,
-      `${entry.name}${entry.edited ? ' (edited)' : ''}`,
+      bounded(`${entry.name}${entry.edited ? ' (edited)' : ''}`),
     ]);
   const header = ['TEST', 'TARGET', 'AGE', 'STEPS', 'FILE'];
   const widths = header.map((title, column) =>
